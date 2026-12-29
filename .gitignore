@@ -1,0 +1,16 @@
+__pycache__/
+*.py[cod]
+.venv/
+.env*
+data/
+runs/
+*.pt
+*.pth
+*.npy
+*.npz
+*.csv
+!channel_map.csv
+*.xlsx
+*.log
+*.zip
+*.joblib
