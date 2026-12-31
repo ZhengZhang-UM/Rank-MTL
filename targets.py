@@ -51,7 +51,7 @@ def build():
             b = np.isin(ids, held)
             a = ~b
             X = scale(v, a)
-            Y = (y[tr][a] >= 4).astype(float)
+            Y = (y[tr][a] >= 5).astype(float)
             prior = Y.mean(0)
             coef = np.linalg.solve(
                 X[a].T @ X[a] + 100 * np.eye(120), X[a].T @ (Y - prior)

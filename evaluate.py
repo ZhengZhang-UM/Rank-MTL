@@ -3,7 +3,7 @@ from itertools import product
 
 
 def score(logits):
-    y = (rating.T >= 4)[None, :, None, :]
+    y = (rating.T >= 5)[None, :, None, :]
     va = data["val"][:36, None, None, :]
     hit = (((logits >= 0) == y) * va).sum(-1)
     ce = ((np.logaddexp(0, logits) - y * logits) * va).sum(-1)
@@ -14,7 +14,7 @@ def evaluate():
     cols = {}
     meta = []
     for seed in seeds:
-        for h in range(len(cfg)):
+        for h in grid_settings:
             p = np.load(f"r{h}_{seed}.npz")
             x = p["logit"].reshape(36, 2, 3, 3, len(t)).astype(float)
             assert np.allclose(
@@ -23,7 +23,7 @@ def evaluate():
             for i, v in enumerate(regions):
                 cols[seed, h, v] = x[:, :, i]
             cols[seed, h, "mix"] = x.mean(2)
-    for h, v in product(range(len(cfg)), regions + ["mix"]):
+    for h, v in product(grid_settings, regions + ["mix"]):
         cols["avg", h, v] = np.mean([cols[ss, h, v] for ss in seeds], 0)
     # One matched setting per fold for all three arms. No test labels involved.
     chosen = []
@@ -55,7 +55,7 @@ def evaluate():
         for j, k in enumerate("VA"):
             z = x[:, j].transpose(0, 2, 1)[test]
             idx = np.where(test)[1]
-            y = rating[idx, j] >= 4
+            y = rating[idx, j] >= 5
             correct = (z >= 0) == y[:, None]
             acc = (
                 np.stack([correct[t.sid.values[idx] == sid].mean(0) for sid in s]) * 100
@@ -113,4 +113,37 @@ def evaluate():
 
 
 if __name__ == "__main__":
-    evaluate()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--grid", action="store_true")
+    parser.add_argument("--ablations", action="store_true")
+    args = parser.parse_args()
+    if args.grid and args.ablations:
+        parser.error("Choose one evaluation mode.")
+    if args.grid:
+        evaluate()
+    else:
+        stem = f"r{DEFAULT_SETTING}_{DEFAULT_SEED}"
+        test = data["test"][:36].astype(bool)
+        assert np.all(test.sum(0) == 1)
+        assert np.array_equal(test, np.stack([t.sid.eq(k) for k in s]))
+        z = np.load(stem + ".npz")["logit"].astype(float)
+        full = z[:, :, 1::3]
+        models = {"Rank-MTL": full.mean(2), "STL": z[:, :, 0::3].mean(2)}
+        if args.ablations:
+            train(DEFAULT_SEED, DEFAULT_SETTING, electrode=True)
+            train(DEFAULT_SEED, DEFAULT_SETTING, no_rank=True)
+            e = np.load(stem + "_electrode.npz")["logit"][:, :, 1::3].astype(float)
+            nr = np.load(stem + "_no_rank.npz")["logit"][:, :, 1::3].astype(float)
+            models.update({"Electrodes, one view": e[:, :, 0],
+                           "Electrodes, three views": e.mean(2),
+                           "Regions, one view": full[:, :, 0],
+                           "No ranking": nr.mean(2)})
+        rows = []
+        for name, logits in models.items():
+            hits = (logits >= 0) == (rating.T >= 5)
+            acc = 100 * (hits * test[:, None]).sum(2) / test.sum(1)[:, None]
+            rows.append([name, *acc.mean(0), *acc.std(0, ddof=1)])
+        table = pd.DataFrame(rows, columns=["model", "V", "A", "V_SD", "A_SD"])
+        table.to_csv("ablations.csv" if args.ablations else "fixed.csv", index=False)
+        print(table.round(2).to_string(index=False))

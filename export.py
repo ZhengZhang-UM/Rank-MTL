@@ -86,9 +86,9 @@ def export():
 def fixed():
     """Refit on all drivers using the median validation epoch for each head."""
     epochs = (
-        np.rint(np.median(np.load("r2_97.npz")["epoch"], axis=0)).astype(int).ravel()
+        np.rint(np.median(np.load(f"r{DEFAULT_SETTING}_{DEFAULT_SEED}.npz")["epoch"], axis=0)).astype(int).ravel()
     )
-    ck = train(97, 2, epochs)
+    ck = train(DEFAULT_SEED, DEFAULT_SETTING, epochs)
     for j, target in enumerate("VA"):
         for a, arm in enumerate(methods[:2]):
             rec = [(ck, j * K + v * 3 + a, 0, v) for v in range(3)]

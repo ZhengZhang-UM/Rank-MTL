@@ -28,6 +28,10 @@ cfg = [
     (0.0016, 0.3, 0.2, 0.65, 0.75, 0.10),
     (0.0008, 0.35, 1.0, 1.0, 0.35, 0.0),
 ]
+DEFAULT_SEED, DEFAULT_SETTING = 7, 13
+grid_settings = range(len(cfg))
+cfg = dict(enumerate(cfg))
+cfg[13] = (0.0009, 0.30, 0.30, 0.80, 1.25, 0.0)
 K = len(arms)
 s = pd.read_csv("splits.csv", index_col=0)
 t = pd.read_csv("trials.csv")
@@ -36,9 +40,16 @@ eeg = np.column_stack([np.load("eeg.npy"), np.load("aligned.npy")])
 rating = np.load("ratings.npy")
 
 
-def train(seed, setting, refit=None):
+def train(seed, setting, refit=None, *, electrode=False, no_rank=False):
     name = f"r{setting}_{seed}"
     lr, drop, rank_w, within, ratio, kd_w = cfg[setting]
+    if electrode:
+        name += "_electrode"
+    if no_rank:
+        name += "_no_rank"
+        rank_w = 0.0
+    if not np.array_equal(t[["Vhigh", "Ahigh"]].values, rating >= 5):
+        raise ValueError("Re-run prepare.py in a fresh directory for threshold 5.")
     start = time.time()
     torch.manual_seed(seed)
     fold = slice(0, 36) if refit is None else slice(36, 37)
@@ -55,6 +66,11 @@ def train(seed, setting, refit=None):
     ).repeat_interleave(K, 0)
     nx = np.stack([views(eeg, r) for r in regions])
     d = 25
+    if electrode:
+        d = 145
+        levels = eeg[:, :290].reshape(n, 2, 29, 5)
+        contrast = levels - levels.mean(-1, keepdims=True)
+        nx = np.stack([eeg[:, :290], eeg[:, 145:], contrast.reshape(n, 290)])
     norm = []
     for mask in data["train"][fold] > 0:
         q = nx[:, mask]
@@ -65,10 +81,10 @@ def train(seed, setting, refit=None):
         (gpu(nx)[None] - gpu(norm[:, 0])[:, :, None, :])
         / gpu(norm[:, 1])[:, :, None, :]
     ).clamp(-5, 5)
-    X = X[:, None, :, None].expand(-1, 2, -1, 3, -1, -1).reshape(m * K, n, 50)
+    X = X[:, None, :, None].expand(-1, 2, -1, 3, -1, -1).reshape(m * K, n, 2 * d)
     y = gpu(rating.T).repeat(nf, 1).repeat_interleave(K, 0)
     signs = (y[:, :, None] - y[:, None, :]).sign()
-    y = (y >= 4).float()
+    y = (y >= 5).float()
     same = gpu(np.equal.outer(t.sid.values, t.sid.values))
     pair = within * same / same.sum(1, keepdim=True) + (1 - within) * tr[:, None, :]
     assert not ((pair * (tr[:, None, :] == 0) * tr[:, :, None]).sum() > 0)
@@ -228,8 +244,8 @@ if __name__ == "__main__":
         help="Run all settings and initializations for fold-wise validation",
     )
     args = parser.parse_args()
-    for seed in seeds if args.grid else [97]:
-        for setting in range(len(cfg)) if args.grid else [2]:
+    for seed in seeds if args.grid else [DEFAULT_SEED]:
+        for setting in grid_settings if args.grid else [DEFAULT_SETTING]:
             train(seed, setting)
             if not args.grid:
                 z = np.load(f"r{setting}_{seed}.npz")["logit"]
@@ -237,7 +253,7 @@ if __name__ == "__main__":
                     for a, arm_name in enumerate(methods[:2]):
                         pred = z[:, j, a::3].mean(1) >= 0
                         acc = np.average(
-                            pred == (rating[:, j] >= 4),
+                            pred == (rating[:, j] >= 5),
                             weights=data["test"][:36],
                             axis=1,
                         )

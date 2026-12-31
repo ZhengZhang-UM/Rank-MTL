@@ -201,7 +201,7 @@ def build(records):
             if len(order) >= 2:
                 np.savez_compressed(RUN / "example.npz", **args)
     y = np.stack([ratings[j] for j in t.trial])
-    t["Vhigh"], t["Ahigh"] = (y >= 4).astype(int).T
+    t["Vhigh"], t["Ahigh"] = (y >= 5).astype(int).T
     t.to_csv(RUN / "trials.csv", index=False)
     s.to_csv(RUN / "splits.csv", index_label="sid")
     np.save(RUN / "ratings.npy", y)
